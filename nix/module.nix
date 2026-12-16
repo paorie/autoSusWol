@@ -1,4 +1,9 @@
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 # Modulo NixOS per autoSusWol.
 #
@@ -8,18 +13,22 @@
 # store di Nix: arrivano a runtime da `environmentFile`.
 
 let
-  inherit (lib) mkEnableOption mkIf mkOption types;
+  inherit (lib)
+    mkEnableOption
+    mkIf
+    mkOption
+    types
+    ;
   cfg = config.services.autoSusWol;
 
-  mac =
-    if cfg.mac != null
-    then cfg.mac
-    else "$(cat /sys/class/net/${cfg.nic}/address)";
+  mac = if cfg.mac != null then cfg.mac else "$(cat /sys/class/net/${cfg.nic}/address)";
 
-  pci = n:
-    if builtins.length cfg.tbs.pciAddresses > n
-    then builtins.elemAt cfg.tbs.pciAddresses n
-    else "0000:00:00.0";
+  pci =
+    n:
+    if builtins.length cfg.tbs.pciAddresses > n then
+      builtins.elemAt cfg.tbs.pciAddresses n
+    else
+      "0000:00:00.0";
 
   placeholders = {
     ROUTER_IP = cfg.routerIp;
@@ -36,13 +45,19 @@ let
     TVH_PASSWORD = "\${TVH_PASSWORD:-}";
   };
 
-  fill = lib.replaceStrings
-    (map (k: "{{${k}}}") (lib.attrNames placeholders))
-    (lib.attrValues placeholders);
+  fill = lib.replaceStrings (map (k: "{{${k}}}") (lib.attrNames placeholders)) (
+    lib.attrValues placeholders
+  );
 
   # bashOptions = [ ]: gli script usano `grep -c` (exit 1 se 0 match) e non
   # sono scritti per `set -e`/`pipefail`, che cambierebbero il comportamento.
-  mkScript = { name, file, inputs, extra ? (s: s) }:
+  mkScript =
+    {
+      name,
+      file,
+      inputs,
+      extra ? (s: s),
+    }:
     pkgs.writeShellApplication {
       inherit name;
       runtimeInputs = inputs;
@@ -69,22 +84,36 @@ let
   applyRules = mkScript {
     name = "apply-monitor-rules";
     file = ../usr/local/bin/apply-monitor-rules.sh;
-    inputs = with pkgs; [ coreutils gnugrep gnused nftables openssh ];
+    inputs = with pkgs; [
+      coreutils
+      gnugrep
+      gnused
+      nftables
+      openssh
+    ];
     extra = lib.replaceStrings [ "/root/.ssh/id_rsa_router" ] [ cfg.routerSshKey ];
   };
 
   tbsReset = mkScript {
     name = "tbsecp3-reset";
     file = ../usr/lib/systemd/system-sleep/tbsecp3-reset.sh;
-    inputs = with pkgs; [ coreutils gawk gnugrep kmod systemd ]
+    inputs =
+      with pkgs;
+      [
+        coreutils
+        gawk
+        gnugrep
+        kmod
+        systemd
+      ]
       ++ lib.optional (cfg.tbs.tvheadendUnit == null) pkgs.docker;
   };
 
   portsConf =
     "# Generato da NixOS (services.autoSusWol.ports), non modificare a mano\n"
-    + lib.concatMapStrings
-      (p: "${toString p.port} # ${p.name}${lib.optionalString p.wolOnly " !wol-only"}\n")
-      cfg.ports;
+    + lib.concatMapStrings (
+      p: "${toString p.port} # ${p.name}${lib.optionalString p.wolOnly " !wol-only"}\n"
+    ) cfg.ports;
 in
 {
   options.services.autoSusWol = {
@@ -142,16 +171,28 @@ in
         (tvheadend, Samba, Jellyfin: per questi esistono controlli dedicati).
       '';
       example = [
-        { port = 80; name = "http"; }
-        { port = 8096; name = "jellyfin"; wolOnly = true; }
+        {
+          port = 80;
+          name = "http";
+        }
+        {
+          port = 8096;
+          name = "jellyfin";
+          wolOnly = true;
+        }
       ];
-      type = types.listOf (types.submodule {
-        options = {
-          port = mkOption { type = types.port; };
-          name = mkOption { type = types.str; };
-          wolOnly = mkOption { type = types.bool; default = false; };
-        };
-      });
+      type = types.listOf (
+        types.submodule {
+          options = {
+            port = mkOption { type = types.port; };
+            name = mkOption { type = types.str; };
+            wolOnly = mkOption {
+              type = types.bool;
+              default = false;
+            };
+          };
+        }
+      );
     };
 
     environmentFile = mkOption {
@@ -187,7 +228,10 @@ in
       pciAddresses = mkOption {
         type = types.listOf types.str;
         default = [ ];
-        example = [ "0000:03:00.0" "0000:04:00.0" ];
+        example = [
+          "0000:03:00.0"
+          "0000:04:00.0"
+        ];
         description = "Indirizzi PCI delle schede (`lspci -D | grep -i tbs`), al massimo due.";
       };
       tvheadendUnit = mkOption {
@@ -203,96 +247,105 @@ in
     };
   };
 
-  config = mkIf cfg.enable (lib.mkMerge [
-    {
-      assertions = [
-        {
-          assertion = builtins.length cfg.tbs.pciAddresses <= 2;
-          message = "services.autoSusWol.tbs.pciAddresses: lo script gestisce al massimo due schede.";
-        }
-      ];
+  config = mkIf cfg.enable (
+    lib.mkMerge [
+      {
+        assertions = [
+          {
+            assertion = builtins.length cfg.tbs.pciAddresses <= 2;
+            message = "services.autoSusWol.tbs.pciAddresses: lo script gestisce al massimo due schede.";
+          }
+        ];
 
-      environment.etc."monitor-ports.conf".text = portsConf;
+        environment.etc."monitor-ports.conf".text = portsConf;
 
-      systemd.services.check-traffic = {
-        description = "Hibernation traffic control";
-        serviceConfig = {
-          Type = "oneshot";
-          User = "root";
-          ExecStart = lib.getExe checkTraffic;
-        } // lib.optionalAttrs (cfg.environmentFile != null) {
-          EnvironmentFile = cfg.environmentFile;
+        systemd.services.check-traffic = {
+          description = "Hibernation traffic control";
+          serviceConfig = {
+            Type = "oneshot";
+            User = "root";
+            ExecStart = lib.getExe checkTraffic;
+          }
+          // lib.optionalAttrs (cfg.environmentFile != null) {
+            EnvironmentFile = cfg.environmentFile;
+          };
         };
-      };
 
-      systemd.timers.check-traffic = {
-        description = "Runs traffic check every 5 minutes";
-        wantedBy = [ "timers.target" ];
-        timerConfig = {
-          OnBootSec = "5min";
-          OnUnitActiveSec = "5min";
+        systemd.timers.check-traffic = {
+          description = "Runs traffic check every 5 minutes";
+          wantedBy = [ "timers.target" ];
+          timerConfig = {
+            OnBootSec = "5min";
+            OnUnitActiveSec = "5min";
+          };
         };
-      };
 
-      systemd.services.apply-monitor-rules = {
-        description = "Apply firewall monitoring rules on boot";
-        wantedBy = [ "multi-user.target" ];
-        wants = [ "network-online.target" ];
-        after = [ "network-online.target" ];
-        # Se cambia la lista porte, a ogni switch le regole vengono riapplicate.
-        restartTriggers = [ config.environment.etc."monitor-ports.conf".source ];
-        unitConfig = {
-          StartLimitIntervalSec = 60;
-          StartLimitBurst = 3;
+        systemd.services.apply-monitor-rules = {
+          description = "Apply firewall monitoring rules on boot";
+          wantedBy = [ "multi-user.target" ];
+          wants = [ "network-online.target" ];
+          after = [ "network-online.target" ];
+          # Se cambia la lista porte, a ogni switch le regole vengono riapplicate.
+          restartTriggers = [ config.environment.etc."monitor-ports.conf".source ];
+          unitConfig = {
+            StartLimitIntervalSec = 60;
+            StartLimitBurst = 3;
+          };
+          path = [ pkgs.iputils ];
+          preStart = ''
+            for _ in $(seq 1 90); do
+              ping -c1 -W1 ${cfg.routerIp} >/dev/null 2>&1 && exit 0
+              sleep 2
+            done
+            echo "router ${cfg.routerIp} non raggiungibile" >&2
+            exit 1
+          '';
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            ExecStart = lib.getExe applyRules;
+            Restart = "on-failure";
+            RestartSec = 10;
+          };
         };
-        path = [ pkgs.iputils ];
-        preStart = ''
-          for _ in $(seq 1 90); do
-            ping -c1 -W1 ${cfg.routerIp} >/dev/null 2>&1 && exit 0
-            sleep 2
-          done
-          echo "router ${cfg.routerIp} non raggiungibile" >&2
-          exit 1
-        '';
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = lib.getExe applyRules;
-          Restart = "on-failure";
-          RestartSec = 10;
-        };
-      };
 
-      programs.ssh.knownHosts = mkIf (cfg.routerHostKey != null) {
-        autosuswol-router = {
-          hostNames = [ cfg.routerIp ];
-          publicKey = cfg.routerHostKey;
+        programs.ssh.knownHosts = mkIf (cfg.routerHostKey != null) {
+          autosuswol-router = {
+            hostNames = [ cfg.routerIp ];
+            publicKey = cfg.routerHostKey;
+          };
         };
-      };
-    }
+      }
 
-    (mkIf cfg.manageWol {
-      networking.interfaces.${cfg.nic}.wakeOnLan.enable = true;
-    })
+      (mkIf cfg.manageWol {
+        networking.interfaces.${cfg.nic}.wakeOnLan.enable = true;
+      })
 
-    # Al posto di /usr/lib/systemd/system-sleep/tbsecp3-reset.sh:
-    # ExecStart gira all'ingresso in sospensione, ExecStop al risveglio.
-    (mkIf cfg.tbs.enable {
-      systemd.services.tbsecp3-reset = {
-        description = "Reset TBS DVB PCIe tuners around suspend";
-        wantedBy = [ "sleep.target" ];
-        before = [ "sleep.target" ];
-        unitConfig.StopWhenUnneeded = true;
-        environment = lib.optionalAttrs (cfg.tbs.tvheadendUnit != null) {
-          TVH_UNIT = cfg.tbs.tvheadendUnit;
+      # Al posto di /usr/lib/systemd/system-sleep/tbsecp3-reset.sh:
+      # ExecStart gira all'ingresso in sospensione, ExecStop al risveglio.
+      (mkIf cfg.tbs.enable {
+        systemd.services.tbsecp3-reset = {
+          description = "Reset TBS DVB PCIe tuners around suspend";
+          wantedBy = [ "sleep.target" ];
+          before = [ "sleep.target" ];
+          unitConfig = {
+            StopWhenUnneeded = true;
+            # opzionale: se il reset si blocca, riavvia invece di lasciare il server in sospeso
+            FailureAction = "reboot";
+          };
+          environment = lib.optionalAttrs (cfg.tbs.tvheadendUnit != null) {
+            TVH_UNIT = cfg.tbs.tvheadendUnit;
+          };
+          serviceConfig = {
+            Type = "oneshot";
+            RemainAfterExit = true;
+            TimeoutStartSec = "60";
+            TimeoutStopSec = "60";
+            ExecStart = "-${lib.getExe tbsReset} pre";
+            ExecStop = "-${lib.getExe tbsReset} post";
+          };
         };
-        serviceConfig = {
-          Type = "oneshot";
-          RemainAfterExit = true;
-          ExecStart = "${lib.getExe tbsReset} pre";
-          ExecStop = "${lib.getExe tbsReset} post";
-        };
-      };
-    })
-  ]);
+      })
+    ]
+  );
 }
