@@ -261,6 +261,7 @@ in
 
         systemd.services.check-traffic = {
           description = "Hibernation traffic control";
+          restartIfChanged = false;
           serviceConfig = {
             Type = "oneshot";
             User = "root";
@@ -323,15 +324,30 @@ in
 
       # Al posto di /usr/lib/systemd/system-sleep/tbsecp3-reset.sh:
       # ExecStart gira all'ingresso in sospensione, ExecStop al risveglio.
+      # Se il reset si blocca (bug del driver tbsecp3 in rimozione dei dispositivi,
+      # processo in stato D che impedisce anche lo shutdown normale), la unit
+      # fallisce per timeout e OnFailure avvia un riavvio d'emergenza via SysRq.
       (mkIf cfg.tbs.enable {
+        # SysRq: 16 = sync dei dischi, 128 = riavvio immediato (144 = entrambi)
+        boot.kernel.sysctl."kernel.sysrq" = lib.mkDefault 144;
+
+        systemd.services.tbsecp3-emergency-reboot = {
+          description = "Riavvio d'emergenza: reset TBS bloccato";
+          serviceConfig.Type = "oneshot";
+          script = ''
+            echo s > /proc/sysrq-trigger   # sincronizza i dischi
+            sleep 3
+            echo b > /proc/sysrq-trigger   # riavvio immediato, senza shutdown normale
+          '';
+        };
+
         systemd.services.tbsecp3-reset = {
           description = "Reset TBS DVB PCIe tuners around suspend";
           wantedBy = [ "sleep.target" ];
           before = [ "sleep.target" ];
           unitConfig = {
             StopWhenUnneeded = true;
-            # opzionale: se il reset si blocca, riavvia invece di lasciare il server in sospeso
-            FailureAction = "reboot";
+            OnFailure = [ "tbsecp3-emergency-reboot.service" ];
           };
           environment = lib.optionalAttrs (cfg.tbs.tvheadendUnit != null) {
             TVH_UNIT = cfg.tbs.tvheadendUnit;
@@ -340,7 +356,8 @@ in
             Type = "oneshot";
             RemainAfterExit = true;
             TimeoutStartSec = "60";
-            TimeoutStopSec = "60";
+            # vale anche per "post" (ExecStop, ~10 s): non scendere sotto i 30
+            TimeoutStopSec = "30";
             ExecStart = "-${lib.getExe tbsReset} pre";
             ExecStop = "-${lib.getExe tbsReset} post";
           };
